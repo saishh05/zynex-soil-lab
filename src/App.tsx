@@ -54,7 +54,7 @@ const causes = [
 const workflow = [
   { icon: 'sensor', title: 'Measure in the field', detail: 'The proposed ESP32 kit sends real-time pH, moisture, and temperature readings to the app. Experimental NPK readings need lab validation.' },
   { icon: 'chart', title: 'Confirm what the crop needs', detail: 'The app flags readings to double-check and combines lab-verified nutrient ratings with the crop’s needs before suggesting inputs.' },
-  { icon: 'sprout', title: 'Choose the right input', detail: 'Review organic amendments and crop-compatible biofertilizers. Confirm application rates with a local adviser using the soil test, crop needs, and product analysis.' },
+  { icon: 'sprout', title: 'Recommend organic nutrients', detail: 'Identify organic nutrient sources and crop-compatible biofertilizers that could help restore fertility. Confirm application rates using a verified soil test, crop needs, and product analysis.' },
 ]
 
 const fields = [
@@ -72,7 +72,7 @@ function SectionTitle({ label, title, description }: { label: string; title: str
   return <div className="max-w-[660px]"><Eyebrow>{label}</Eyebrow><h2 className="mt-3 font-editorial text-[clamp(2rem,4.4vw,3.45rem)] leading-[1.11] font-semibold text-forest">{title}</h2>{description && <p className={`mt-4 text-base ${muted}`}>{description}</p>}</div>
 }
 
-type Mode = 'manual' | 'sample'
+type Mode = 'manual' | 'sample' | 'organic'
 const nutrients = ['Nitrogen', 'Phosphorus', 'Potassium']
 const inputClass = 'min-h-11 w-full min-w-0 rounded-lg border border-[#a9b2a3] bg-white px-3 py-2 text-forest'
 
@@ -80,19 +80,22 @@ function SoilCheck({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => voi
   const [selected, setSelected] = useState(0)
   const [reading, setReading] = useState(0)
   const [crop, setCrop] = useState('legume')
-  const [plan, setPlan] = useState<{ ph: number; steps: string[] } | null>(null)
+  const [plan, setPlan] = useState<{ ph: number; steps: string[]; low: string[]; untested: string[] } | null>(null)
+  const [source, setSource] = useState('sample')
   const [done, setDone] = useState<number[]>([])
   const result = useRef<HTMLHeadingElement>(null)
   const field = fields[selected]
   const moisture = `${Number.parseInt(field.moisture, 10) + [0, 2, 1, -1][reading % 4]}%`
   const temperature = `${Number.parseInt(field.temp, 10) + [0, 0, 1, 0][reading % 4]}°C`
-  const inputGuidance = field.npk[0] === 'Low'
-    ? crop === 'legume'
-      ? 'Ask about a Rhizobium inoculant matched to your legume and a tested organic nutrient source if the lab confirms a need. An inoculant doesn’t replace phosphorus or potassium.'
-      : 'Ask about a tested organic nitrogen source if the lab confirms a need. A legume-specific inoculant isn’t a substitute for nitrogen in a cereal crop.'
-    : field.npk[2] === 'Low'
-      ? 'If the lab confirms low potassium, ask about an approved organic potassium source for your crop. A nitrogen-fixing inoculant won’t correct a potassium deficit.'
-      : 'This sample shows no low nutrient ratings. Don’t add an input based on the sensor feed alone; use your crop’s requirements and a current soil test.'
+  const usingReport = mode === 'organic' && source === 'report' && plan !== null
+  const lowNutrients = usingReport ? plan.low : nutrients.filter((_, i) => field.npk[i] === 'Low')
+  const inputGuidance: Record<string, string> = {
+    Nitrogen: crop === 'legume'
+      ? 'Ask about a Rhizobium biofertilizer matched to your legume. If the crop still needs added nitrogen, discuss a tested organic source with your adviser.'
+      : 'Ask about an organic nitrogen source such as analyzed feather meal. Check how quickly it releases nitrogen relative to the crop’s needs.',
+    Phosphorus: 'Ask whether a source such as bone meal is suitable for your soil pH and local growing standards. Avoid adding phosphorus where lab levels are already sufficient.',
+    Potassium: 'Ask about an approved potassium source for your growing system, such as sulfate of potash approved for organic use where permitted.',
+  }
   function assess(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
@@ -106,7 +109,7 @@ function SoilCheck({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => voi
     if (low.length) steps.push(`Review the low ${low.join(', ').toLowerCase()} rating with a local agronomist. Ask which nutrient source, if any, suits your crop and soil.`)
     if (untested.length) steps.push(`Get a lab rating for ${untested.join(', ').toLowerCase()} before adding fertilizer to address an assumed deficiency.`)
     steps.push('Record where you sampled, then retest the same area after harvest to track changes.')
-    setPlan({ ph, steps })
+    setPlan({ ph, steps, low, untested })
     setDone([])
     requestAnimationFrame(() => result.current?.focus())
   }
@@ -114,8 +117,8 @@ function SoilCheck({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => voi
     <div className={`${wrap} grid gap-8 py-12 sm:py-16 lg:grid-cols-[.73fr_1.27fr] lg:items-start lg:gap-12`}>
       <div><Eyebrow light>Mobile app preview</Eyebrow><h2 className="mt-3 font-editorial text-[clamp(2rem,4.4vw,3.45rem)] leading-[1.12] font-semibold">From field readings to soil care.</h2><p className="mt-5 max-w-md leading-relaxed text-[#e0eadc]">Simulate a sensor update, switch crops, and see which inputs may be worth discussing. If you have a lab report, enter your own readings to build a checklist.</p><p className="mt-5 max-w-md border-l border-[#a9c2a1] pl-4 text-sm leading-relaxed text-[#e0eadc]">This prototype isn’t connected to hardware and doesn’t prescribe doses. Readings and checklist progress reset on refresh.</p></div>
       <div className="min-w-0 rounded-2xl bg-paper p-4 text-forest sm:p-6">
-        <div role="group" aria-label="Reading source" className="mb-5 flex flex-wrap gap-2 rounded-xl bg-lichen p-1.5">
-          {([['manual', 'Enter my readings'], ['sample', 'Sample fields']] as const).map(([key, label]) => <button key={key} type="button" aria-pressed={mode === key} onClick={() => setMode(key)} className={`min-h-11 flex-1 rounded-lg px-3 py-2 font-bold ${mode === key ? 'bg-forest text-white' : 'hover:bg-white'}`}>{label}</button>)}
+        <div role="group" aria-label="Soil app views" className="mb-5 flex flex-wrap gap-2 rounded-xl bg-lichen p-1.5">
+          {([['sample', 'Sample fields'], ['manual', 'Enter my readings'], ['organic', 'Organic nutrients']] as const).map(([key, label]) => <button key={key} type="button" aria-pressed={mode === key} onClick={() => setMode(key)} className={`min-h-11 flex-1 rounded-lg px-3 py-2 font-bold ${mode === key ? 'bg-forest text-white' : 'hover:bg-white'}`}>{label}</button>)}
         </div>
         <div hidden={mode !== 'manual'}>
           <form onSubmit={assess} onReset={() => { setPlan(null); setDone([]) }} className="grid gap-4">
@@ -127,20 +130,32 @@ function SoilCheck({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => voi
             <h3 ref={result} tabIndex={-1} className="scroll-mt-28 text-lg font-bold">Action plan for pH {plan.ph}</h3>
             <p role="status" className="mt-1 text-sm text-muted-earth">{done.length} of {plan.steps.length} steps completed</p>
             <ul className="mt-2 divide-y divide-line">{plan.steps.map((step, i) => <li key={step}><label className="flex min-h-11 cursor-pointer items-start gap-3 py-2"><input className="mt-1 size-5 shrink-0 accent-forest" type="checkbox" checked={done.includes(i)} onChange={e => setDone(e.target.checked ? [...done, i] : done.filter(item => item !== i))}/><span>{step}</span></label></li>)}</ul>
+            <button type="button" className={`${secondary} mt-3`} onClick={() => { setSource('report'); setMode('organic'); requestAnimationFrame(() => document.getElementById('organic-title')?.focus()) }}>See organic nutrient options <Icon name="arrow" size={17}/></button>
           </div>}
         </div>
-        <div hidden={mode !== 'sample'}>
-        <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="flex items-center gap-2 text-lg font-bold"><Icon name="pulse"/> Sensor dashboard</h3><span className="rounded-full bg-lichen px-3 py-1 text-xs font-bold">SIMULATED DATA</span></div>
-        <div role="group" aria-label="Sample field" className="my-4 flex flex-wrap gap-2">
+        <div hidden={mode === 'manual'}>
+        <div className="flex flex-wrap items-center justify-between gap-3"><h3 id="organic-title" tabIndex={-1} className="flex scroll-mt-28 items-center gap-2 text-lg font-bold"><Icon name={mode === 'sample' ? 'pulse' : 'sprout'}/> {mode === 'sample' ? 'Sensor dashboard' : 'Organic nutrient recommendations'}</h3><span className="rounded-full bg-lichen px-3 py-1 text-xs font-bold">{usingReport ? 'YOUR LAB RATINGS' : 'SIMULATED DATA'}</span></div>
+        {mode === 'organic' && plan && <label className="mt-4 grid max-w-xs gap-1.5 font-semibold">Recommendation source<select className={inputClass} value={source} onChange={e => setSource(e.target.value)}><option value="sample">Sample field</option><option value="report">My lab ratings</option></select></label>}
+        {!usingReport && <div role="group" aria-label="Sample field" className="my-4 flex flex-wrap gap-2">
           {fields.map((item, i) => <button key={item.name} aria-pressed={i === selected} onClick={() => { if (i !== selected) { setSelected(i); setReading(0) } }} className={`min-h-11 rounded-lg border px-3 py-2 font-bold ${i === selected ? 'border-forest bg-forest text-white' : 'border-[#a9b2a3] hover:bg-lichen'}`}>{item.name}</button>)}
-        </div>
+        </div>}
+        {mode === 'sample' && <>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><button type="button" className={secondary} onClick={() => setReading(n => n + 1)}><Icon name="repeat" size={17}/> Simulate a reading</button><p role="status" className="text-sm text-muted-earth">Simulated reading {reading + 1}</p></div>
         <div aria-live="polite">
           <p className="mb-3 font-bold">{field.state}</p>
           <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">{[['pH', field.ph], ['Moisture', moisture], ['Temperature', temperature], ['Nitrogen', field.npk[0]], ['Phosphorus', field.npk[1]], ['Potassium', field.npk[2]]].map(([label, value]) => <div key={label} className="min-w-0 rounded-lg border border-line bg-white p-3"><dt className="text-muted-earth">{label}</dt><dd className="text-lg font-bold">{value}</dd></div>)}</dl>
         </div>
         <p className="mt-2 text-sm text-muted-earth">Nutrient ratings are sample lab results and don’t change with each sensor reading.</p>
-        <div className="mt-4 rounded-lg bg-lichen p-4"><label className="grid max-w-xs gap-1.5 font-semibold">Crop type<select className={inputClass} value={crop} onChange={e => setCrop(e.target.value)}><option value="legume">Legume (e.g. chickpea)</option><option value="cereal">Cereal (e.g. maize)</option></select></label><div aria-live="polite"><h4 className="mt-4 font-bold">Organic input guidance</h4><p className="mt-1 leading-relaxed">{field.action} {inputGuidance}</p></div></div>
+        <p className="mt-3 leading-relaxed">{field.action}</p>
+        <button type="button" className={`${secondary} mt-3`} onClick={() => { setSource('sample'); setMode('organic'); requestAnimationFrame(() => document.getElementById('organic-title')?.focus()) }}>View organic nutrient recommendations <Icon name="arrow" size={17}/></button>
+        </>}
+        {mode === 'organic' && <div className="mt-4 rounded-lg bg-lichen p-4">
+          <label className="grid max-w-xs gap-1.5 font-semibold">Crop type<select className={inputClass} value={crop} onChange={e => setCrop(e.target.value)}><option value="legume">Legume (e.g. chickpea)</option><option value="cereal">Cereal (e.g. maize)</option></select></label>
+          <div aria-live="polite" className="mt-4">
+            {lowNutrients.length ? <ul className="grid gap-3">{lowNutrients.map(name => <li key={name} className="rounded-lg border border-line bg-white p-3"><strong>{name} · Low</strong><p className="mt-1 leading-relaxed">{inputGuidance[name]}</p></li>)}</ul> : <p className="leading-relaxed">{usingReport && plan.untested.length ? 'No low ratings were entered. Test the missing nutrients before choosing an input.' : 'No low nutrient ratings are shown. Don’t add a targeted input based on these ratings alone.'}</p>}
+          </div>
+          <p className="mt-4 text-sm leading-relaxed text-muted-earth">These are options to discuss, not dosing instructions. Confirm the nutrient need and application rate with a local adviser using a verified soil test and product analysis.</p>
+        </div>}
         </div>
       </div>
     </div>
@@ -187,9 +202,10 @@ export default function App() {
         <p className="mt-5 rounded-xl border-l-4 border-clay bg-[#f1eae0] p-5 leading-relaxed"><strong>What already helps:</strong> Soil testing, compost and manure, balanced fertilization, and crop rotation with green manures. Cost, time, and limited access to guidance can make these practices harder to adopt.</p>
       </section>
       <section id="solution" tabIndex={-1} className="scroll-mt-24 border-y border-line bg-[#f0f0e6]">
-        <div className={`${wrap} py-13 sm:py-17`}><SectionTitle label="02 / Our solution" title="A smart soil-health kit and biofertilizer system" description="A proposed low-cost sensor kit and mobile app for monitoring changes in the field and choosing inputs that fit the soil and crop."/>
+        <div className={`${wrap} py-13 sm:py-17`}><SectionTitle label="02 / Our solution" title="A smart soil-health kit and biofertilizer system" description="The proposed kit uses IoT sensors to monitor soil conditions in real time. The mobile app uses verified soil tests and crop needs to recommend organic nutrient sources that can help restore fertility."/>
           <ol className="mt-8 grid gap-4 md:grid-cols-3">{workflow.map((item, i) => <li key={item.title} className="rounded-xl border border-line bg-paper p-5"><div className="flex items-center justify-between text-clay"><Icon name={item.icon} size={24}/><span className="font-bold">0{i + 1}</span></div><h3 className="mt-5 text-lg font-bold">{item.title}</h3><p className={`mt-2 ${muted}`}>{item.detail}</p></li>)}</ol>
           <p className={`mt-5 ${muted}`}><strong className="text-forest">What we’d test first:</strong> Sensor drift and differences across fields. Calibrate at multiple points against lab results, then test simple mobile alerts and work with local suppliers to handle biofertilizer storage and shelf life.</p>
+          <a href="#soil-check" onClick={() => setMode('organic')} className={`${primary} mt-5`}>Explore organic nutrient recommendations <Icon name="arrow" size={17}/></a>
         </div>
       </section>
       <section id="impact" tabIndex={-1} className={`${wrap} scroll-mt-24 py-13 sm:py-17`}>
