@@ -1,1 +1,11 @@
-{}
+{
+  "title": "Soil Lab",
+  "description": "Protects Indian users from online and UPI fraud by scanning messages, links, and screenshots for scam risks. Features family monitoring, real-time alerts, educational quizzes, and emergency support for fraud victims.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
