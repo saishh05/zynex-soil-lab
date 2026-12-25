@@ -85,13 +85,44 @@ const emptyRatings: Record<Nutrient, Rating> = { Nitrogen: 'unknown', Phosphorus
 const ratingLabels = { unknown: 'Not tested', low: 'Low', good: 'Good', high: 'High' }
 const inputClass = 'min-h-11 w-full min-w-0 rounded-lg border border-[#a9b2a3] bg-white px-3 py-2 text-forest'
 
+type ReadingCheck = { name: string; status: string; points: 0 | 5 | 10 | null }
+const scoreColors = {
+  green: { label: 'Good', panel: 'border-[#a5c5ab] bg-[#e8f4e9] text-[#205331]', bar: 'bg-[#337448]' },
+  orange: { label: 'Review needed', panel: 'border-[#deba8a] bg-[#fff2df] text-[#7a410c]', bar: 'bg-[#b85c14]' },
+  red: { label: 'Needs attention', panel: 'border-[#deb2ae] bg-[#faeae8] text-[#842d26]', bar: 'bg-[#a63c34]' },
+  neutral: { label: 'Not checked', panel: 'border-line bg-paper text-muted-earth', bar: 'bg-line' },
+}
+
+function ReadingScore({ checks, heading }: { checks: ReadingCheck[]; heading: { current: HTMLHeadingElement | null } }) {
+  const checked = checks.filter(check => check.points !== null)
+  const score = Math.round(checked.reduce((sum, check) => sum + (check.points ?? 0), 0) / checked.length)
+  const tone = score >= 9 ? 'green' : score >= 5 ? 'orange' : 'red'
+  const style = scoreColors[tone]
+  return <section aria-labelledby="reading-score" className="mt-5 rounded-xl border border-line bg-white p-4 sm:p-5">
+    <h3 id="reading-score" ref={heading} tabIndex={-1} className="scroll-mt-28 text-lg font-bold">Soil reading score</h3>
+    <div className={`mt-3 rounded-xl border p-4 ${style.panel}`}>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <p className="font-editorial text-4xl font-semibold leading-none">{score}<span className="ml-1 text-xl">/10</span></p>
+        <p className="font-bold">{style.label}</p>
+      </div>
+      <div className="mt-4 grid grid-cols-10 gap-1" aria-hidden="true">{Array.from({ length: 10 }, (_, i) => <span key={i} className={`h-2 rounded-full ${i < score ? style.bar : 'bg-white/85'}`}/>)}</div>
+      <p className="mt-3 text-sm">{checked.length} of {checks.length} readings checked{checked.length < checks.length ? ' · Partial result' : ''}</p>
+    </div>
+    <dl className="mt-3 grid gap-2 sm:grid-cols-2">{checks.map(check => {
+      const itemTone = check.points === 10 ? 'green' : check.points === 5 ? 'orange' : check.points === 0 ? 'red' : 'neutral'
+      return <div key={check.name} className={`rounded-lg border px-3 py-2 ${scoreColors[itemTone].panel}`}><dt className="font-bold">{check.name}</dt><dd className="text-sm">{check.status}{check.points !== null && <> · {check.points}/10</>}</dd></div>
+    })}</dl>
+    <p className="mt-3 text-sm leading-relaxed text-muted-earth">Green: 9–10 · Orange: 5–8 · Red: 0–4. The overall score averages checked readings only. It’s a quick screening result, not a lab-grade soil health rating or a crop-specific target.</p>
+  </section>
+}
+
 function SoilCheck({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => void }) {
   const [selected, setSelected] = useState(0)
   const [reading, setReading] = useState(0)
   const [crop, setCrop] = useState('legume')
   const [manualCrop, setManualCrop] = useState('legume')
   const [manualRatings, setManualRatings] = useState(emptyRatings)
-  const [plan, setPlan] = useState<{ ph: number; groups: { title: string; steps: string[] }[]; low: string[]; untested: string[] } | null>(null)
+  const [plan, setPlan] = useState<{ ph: number; checks: ReadingCheck[]; groups: { title: string; steps: string[] }[]; low: string[]; untested: string[] } | null>(null)
   const [source, setSource] = useState('sample')
   const [done, setDone] = useState<string[]>([])
   const result = useRef<HTMLHeadingElement>(null)
@@ -116,6 +147,15 @@ function SoilCheck({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => voi
     const high = names.filter(name => manualRatings[name] === 'high')
     const untested = names.filter(name => manualRatings[name] === 'unknown')
     const moistureCondition = data.get('condition')
+    const phInRange = ph >= 5.5 && ph <= 7.5
+    const checks: ReadingCheck[] = [
+      { name: 'Soil pH', status: phInRange ? `${ph} · In screening range` : `${ph} · ${ph < 5.5 ? 'Low pH' : 'High pH'}`, points: phInRange ? 10 : 5 },
+      ...names.map((name): ReadingCheck => {
+        const rating = manualRatings[name]
+        return { name, status: ratingLabels[rating], points: rating === 'good' ? 10 : rating === 'unknown' ? null : 0 }
+      }),
+      { name: 'Root-zone moisture', status: moistureCondition === 'dry' ? 'Dry' : moistureCondition === 'wet' ? 'Wet or waterlogged' : moistureCondition === 'moist' ? 'Moist' : 'Not checked', points: moistureCondition === 'moist' ? 10 : moistureCondition === 'dry' ? 5 : moistureCondition === 'wet' ? 0 : null },
+    ]
     const groups = [
       { title: 'Compost and manure', steps: [
         'Check the soil organic-matter result. If it is low, discuss mature compost, properly composted manure, or a cover crop. Avoid fresh manure around food crops.',
@@ -141,7 +181,7 @@ function SoilCheck({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => voi
       ] },
       { title: 'Follow-up', steps: ['Record sampling locations, inputs, and watering dates. Retest the same areas at a comparable time and depth after harvest or as advised by your lab.'] },
     ]
-    setPlan({ ph, groups, low, untested })
+    setPlan({ ph, checks, groups, low, untested })
     setDone([])
     requestAnimationFrame(() => result.current?.focus())
   }
@@ -175,12 +215,14 @@ function SoilCheck({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => voi
             </div>
             <div className="flex flex-wrap gap-3"><button className={primary}>Build action plan <Icon name="arrow" size={17}/></button><button type="reset" className={secondary}>Clear</button></div>
           </form>
-          {plan && <div className="mt-5 rounded-xl border border-line bg-lichen p-4">
-            <h3 ref={result} tabIndex={-1} className="scroll-mt-28 text-lg font-bold">Action plan for pH {plan.ph}</h3>
+          {plan && <>
+          <ReadingScore checks={plan.checks} heading={result}/>
+          <div className="mt-5 rounded-xl border border-line bg-lichen p-4">
+            <h3 className="text-lg font-bold">Action plan for pH {plan.ph}</h3>
             <p role="status" className="mt-1 text-sm text-muted-earth">{done.length} of {plan.groups.reduce((count, group) => count + group.steps.length, 0)} steps completed</p>
             <div className="mt-3 space-y-3">{plan.groups.map(group => <div key={group.title} className="rounded-lg border border-line bg-white p-3"><h4 className="font-bold">{group.title}</h4><ul className="mt-1 divide-y divide-line">{group.steps.map(step => <li key={step}><label className="flex min-h-11 cursor-pointer items-start gap-3 py-2"><input className="mt-1 size-5 shrink-0 accent-forest" type="checkbox" checked={done.includes(step)} onChange={e => setDone(e.target.checked ? [...done, step] : done.filter(item => item !== step))}/><span>{step}</span></label></li>)}</ul></div>)}</div>
             <button type="button" className={`${secondary} mt-3`} onClick={() => { setCrop(manualCrop); setSource('report'); setMode('organic'); requestAnimationFrame(() => document.getElementById('organic-title')?.focus()) }}>See organic nutrient options <Icon name="arrow" size={17}/></button>
-          </div>}
+          </div></>}
         </div>
         <div hidden={mode === 'manual'}>
         <div className="flex flex-wrap items-center justify-between gap-3"><h3 id="organic-title" tabIndex={-1} className="flex scroll-mt-28 items-center gap-2 text-lg font-bold"><Icon name={mode === 'sample' ? 'pulse' : 'sprout'}/> {mode === 'sample' ? 'Sensor dashboard' : 'Organic nutrient recommendations'}</h3><span className="rounded-full bg-lichen px-3 py-1 text-xs font-bold">{usingReport ? 'YOUR LAB RATINGS' : 'SIMULATED DATA'}</span></div>
