@@ -74,42 +74,74 @@ function SectionTitle({ label, title, description }: { label: string; title: str
 
 type Mode = 'manual' | 'sample' | 'organic'
 const nutrients = ['Nitrogen', 'Phosphorus', 'Potassium']
+const ratings = {
+  Nitrogen: { range: [280, 560], low: 'Can slow leafy growth and yellow older leaves.', good: 'Supports healthy leaf growth and chlorophyll production.', high: 'Can promote excessive leafy growth and increase nitrate losses.' },
+  Phosphorus: { range: [11, 22], low: 'Can limit early root growth and delay maturity.', good: 'Supports root development, flowering, and seed formation.', high: 'Can increase runoff risks and interfere with uptake of some micronutrients.' },
+  Potassium: { range: [110, 280], low: 'Can cause scorched leaf edges and weaken tolerance to drought.', good: 'Helps plants regulate water and improves stem strength.', high: 'Can interfere with magnesium and calcium uptake.' },
+} as const
+type Nutrient = keyof typeof ratings
+type Rating = 'unknown' | 'low' | 'good' | 'high'
+const emptyRatings: Record<Nutrient, Rating> = { Nitrogen: 'unknown', Phosphorus: 'unknown', Potassium: 'unknown' }
+const ratingLabels = { unknown: 'Not tested', low: 'Low', good: 'Good', high: 'High' }
 const inputClass = 'min-h-11 w-full min-w-0 rounded-lg border border-[#a9b2a3] bg-white px-3 py-2 text-forest'
 
 function SoilCheck({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => void }) {
   const [selected, setSelected] = useState(0)
   const [reading, setReading] = useState(0)
   const [crop, setCrop] = useState('legume')
-  const [plan, setPlan] = useState<{ ph: number; steps: string[]; low: string[]; untested: string[] } | null>(null)
+  const [manualCrop, setManualCrop] = useState('legume')
+  const [manualRatings, setManualRatings] = useState(emptyRatings)
+  const [plan, setPlan] = useState<{ ph: number; groups: { title: string; steps: string[] }[]; low: string[]; untested: string[] } | null>(null)
   const [source, setSource] = useState('sample')
-  const [done, setDone] = useState<number[]>([])
+  const [done, setDone] = useState<string[]>([])
   const result = useRef<HTMLHeadingElement>(null)
   const field = fields[selected]
   const moisture = `${Number.parseInt(field.moisture, 10) + [0, 2, 1, -1][reading % 4]}%`
   const temperature = `${Number.parseInt(field.temp, 10) + [0, 0, 1, 0][reading % 4]}°C`
   const usingReport = mode === 'organic' && source === 'report' && plan !== null
   const lowNutrients = usingReport ? plan.low : nutrients.filter((_, i) => field.npk[i] === 'Low')
-  const inputGuidance: Record<string, string> = {
-    Nitrogen: crop === 'legume'
+  const inputGuidance = (cropType: string): Record<string, string> => ({
+    Nitrogen: cropType === 'legume'
       ? 'Ask about a Rhizobium biofertilizer matched to your legume. If the crop still needs added nitrogen, discuss a tested organic source with your adviser.'
       : 'Ask about an organic nitrogen source such as analyzed feather meal. Check how quickly it releases nitrogen relative to the crop’s needs.',
     Phosphorus: 'Ask whether a source such as bone meal is suitable for your soil pH and local growing standards. Avoid adding phosphorus where lab levels are already sufficient.',
     Potassium: 'Ask about an approved potassium source for your growing system, such as sulfate of potash approved for organic use where permitted.',
-  }
+  })
   function assess(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
     const ph = Number(data.get('ph'))
-    const low = nutrients.filter(name => data.get(name) === 'low')
-    const untested = nutrients.filter(name => data.get(name) === 'unknown')
-    const steps = []
-    if (ph < 5.5) steps.push('Ask your local soil lab to confirm the acidic reading and check whether your crop needs a pH adjustment before applying lime.')
-    if (ph > 7.5) steps.push('Ask your local soil lab to confirm the alkaline reading and check nutrient availability for your crop before applying amendments.')
-    if (!steps.length) steps.push('Compare this pH with the range for your crop before making any pH adjustments.')
-    if (low.length) steps.push(`Review the low ${low.join(', ').toLowerCase()} rating with a local agronomist. Ask which nutrient source, if any, suits your crop and soil.`)
-    if (untested.length) steps.push(`Get a lab rating for ${untested.join(', ').toLowerCase()} before adding fertilizer to address an assumed deficiency.`)
-    steps.push('Record where you sampled, then retest the same area after harvest to track changes.')
-    setPlan({ ph, steps, low, untested })
+    const names = Object.keys(ratings) as Nutrient[]
+    const low = names.filter(name => manualRatings[name] === 'low')
+    const high = names.filter(name => manualRatings[name] === 'high')
+    const untested = names.filter(name => manualRatings[name] === 'unknown')
+    const moistureCondition = data.get('condition')
+    const groups = [
+      { title: 'Compost and manure', steps: [
+        'Check the soil organic-matter result. If it is low, discuss mature compost, properly composted manure, or a cover crop. Avoid fresh manure around food crops.',
+        high.includes('Phosphorus')
+          ? 'With high phosphorus, avoid adding manure or phosphorus-rich compost without advice. Consider cover crops or low-phosphorus mulches for soil cover.'
+          : 'Check the compost or manure analysis and count its nutrients toward your crop’s needs before adding any other fertilizer.',
+      ] },
+      { title: 'Fertilizers and pH amendments', steps: [
+        ph < 5.5 ? 'Ask the lab for a lime requirement if your crop needs a higher pH. Don’t set the lime rate from pH alone.'
+          : ph > 7.5 ? 'Ask the lab to investigate the high pH before using sulfur or another amendment. Check for salinity or sodicity if drainage or crop growth is poor.'
+          : 'Compare this pH with your crop’s target range. Don’t add lime or sulfur unless your soil report recommends it.',
+        ...low.map(name => `${name} is low. ${inputGuidance(manualCrop)[name]} If you prefer a mineral fertilizer, ask your adviser for a targeted source and rate rather than adding a blanket NPK blend.`),
+        ...(high.length ? [`Avoid fertilizer that adds more ${high.join(', ').toLowerCase()} unless your local adviser identifies a crop-specific need.`] : []),
+        ...(untested.length ? [`Get lab ratings for ${untested.join(', ').toLowerCase()} before treating a suspected deficiency.`] : []),
+        ...(!low.length && !untested.length ? ['No low NPK ratings were entered. Review crop requirements before adding any fertilizer.'] : []),
+      ] },
+      { title: 'Watering and drainage', steps: [
+        moistureCondition === 'dry' ? 'Confirm dryness at the crop’s root depth. If irrigation is needed, apply water slowly enough to soak in without runoff.'
+          : moistureCondition === 'wet' ? 'Pause irrigation and check drainage. Resume only when root-zone moisture and the crop’s needs call for it.'
+          : moistureCondition === 'moist' ? 'Recheck root-zone moisture before watering again. If the root zone is still moist enough for the crop, skip irrigation.'
+          : 'Check moisture at root depth in several spots before deciding whether to irrigate. NPK and pH readings don’t tell you how much to water.',
+        'Check the rain forecast, soil texture, and crop stage before watering. After irrigation, check that water reached the roots without pooling or running off.',
+      ] },
+      { title: 'Follow-up', steps: ['Record sampling locations, inputs, and watering dates. Retest the same areas at a comparable time and depth after harvest or as advised by your lab.'] },
+    ]
+    setPlan({ ph, groups, low, untested })
     setDone([])
     requestAnimationFrame(() => result.current?.focus())
   }
@@ -121,16 +153,33 @@ function SoilCheck({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => voi
           {([['sample', 'Sample fields'], ['manual', 'Enter my readings'], ['organic', 'Organic nutrients']] as const).map(([key, label]) => <button key={key} type="button" aria-pressed={mode === key} onClick={() => setMode(key)} className={`min-h-11 flex-1 rounded-lg px-3 py-2 font-bold ${mode === key ? 'bg-forest text-white' : 'hover:bg-white'}`}>{label}</button>)}
         </div>
         <div hidden={mode !== 'manual'}>
-          <form onSubmit={assess} onReset={() => { setPlan(null); setDone([]) }} className="grid gap-4">
+          <form onSubmit={assess} onChange={() => { setPlan(null); setDone([]) }} onReset={() => { setPlan(null); setDone([]); setManualRatings(emptyRatings); setManualCrop('legume') }} className="grid gap-4">
             <label className="grid gap-1.5 font-semibold">Soil pH <input name="ph" className={inputClass} type="number" min="0" max="14" step="0.01" inputMode="decimal" placeholder="Example: 6.2" required aria-describedby="ph-hint"/><span id="ph-hint" className="text-sm font-normal text-muted-earth">Enter a measured value from 0 to 14.</span></label>
-            <fieldset className="min-w-0"><legend className="mb-2 font-bold">Nutrient ratings <span className="font-normal text-muted-earth">(optional)</span></legend><div className="grid gap-3 sm:grid-cols-3">{nutrients.map(name => <label key={name} className="grid min-w-0 gap-1.5 font-semibold">{name}<select className={inputClass} name={name}><option value="unknown">Not tested</option><option value="low">Low</option><option value="sufficient">Not low</option></select></label>)}</div><p className="mt-2 text-sm text-muted-earth">Use the ratings on your lab report, not raw NPK readings.</p></fieldset>
+            <fieldset className="min-w-0"><legend className="mb-2 font-bold">Nutrient ratings <span className="font-normal text-muted-earth">(optional)</span></legend>
+              <p id="npk-range-hint" className="mb-3 text-sm text-muted-earth">Ranges are illustrative examples for lab-measured available N, P and K in kg/ha. Use your lab’s rating if it differs. Don’t compare these ranges to raw sensor values, ppm, P₂O₅, or K₂O.</p>
+              <div className="grid gap-3 sm:grid-cols-3">{(Object.keys(ratings) as Nutrient[]).map(name => {
+                const info = ratings[name]
+                const rating = manualRatings[name]
+                const [start, end] = info.range
+                return <div key={name} className="min-w-0 rounded-lg border border-line bg-white p-2.5">
+                  <label className="grid gap-1.5 font-semibold">{name}<select className={inputClass} value={rating} aria-describedby="npk-range-hint" onChange={e => setManualRatings({ ...manualRatings, [name]: e.target.value as Rating })}>
+                    <option value="unknown">Not tested</option><option value="low">Low (0–&lt;{start})</option><option value="good">Good ({start}–{end})</option><option value="high">High (&gt;{end})</option>
+                  </select></label>
+                  <div className="mt-2 space-y-1 text-sm text-muted-earth" aria-live="polite">{rating === 'unknown' ? <><p><strong>Low:</strong> {info.low}</p><p><strong>Good:</strong> {info.good}</p></> : <p><strong>{ratingLabels[rating]}:</strong> {info[rating]}</p>}</div>
+                </div>
+              })}</div>
+            </fieldset>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1.5 font-semibold">Crop type<select className={inputClass} value={manualCrop} onChange={e => setManualCrop(e.target.value)}><option value="legume">Legume (e.g. chickpea)</option><option value="cereal">Cereal (e.g. maize)</option><option value="other">Other or not sure</option></select></label>
+              <label className="grid gap-1.5 font-semibold">Root-zone moisture<select name="condition" className={inputClass}><option value="unknown">Not checked</option><option value="dry">Dry</option><option value="moist">Moist</option><option value="wet">Wet or waterlogged</option></select></label>
+            </div>
             <div className="flex flex-wrap gap-3"><button className={primary}>Build action plan <Icon name="arrow" size={17}/></button><button type="reset" className={secondary}>Clear</button></div>
           </form>
           {plan && <div className="mt-5 rounded-xl border border-line bg-lichen p-4">
             <h3 ref={result} tabIndex={-1} className="scroll-mt-28 text-lg font-bold">Action plan for pH {plan.ph}</h3>
-            <p role="status" className="mt-1 text-sm text-muted-earth">{done.length} of {plan.steps.length} steps completed</p>
-            <ul className="mt-2 divide-y divide-line">{plan.steps.map((step, i) => <li key={step}><label className="flex min-h-11 cursor-pointer items-start gap-3 py-2"><input className="mt-1 size-5 shrink-0 accent-forest" type="checkbox" checked={done.includes(i)} onChange={e => setDone(e.target.checked ? [...done, i] : done.filter(item => item !== i))}/><span>{step}</span></label></li>)}</ul>
-            <button type="button" className={`${secondary} mt-3`} onClick={() => { setSource('report'); setMode('organic'); requestAnimationFrame(() => document.getElementById('organic-title')?.focus()) }}>See organic nutrient options <Icon name="arrow" size={17}/></button>
+            <p role="status" className="mt-1 text-sm text-muted-earth">{done.length} of {plan.groups.reduce((count, group) => count + group.steps.length, 0)} steps completed</p>
+            <div className="mt-3 space-y-3">{plan.groups.map(group => <div key={group.title} className="rounded-lg border border-line bg-white p-3"><h4 className="font-bold">{group.title}</h4><ul className="mt-1 divide-y divide-line">{group.steps.map(step => <li key={step}><label className="flex min-h-11 cursor-pointer items-start gap-3 py-2"><input className="mt-1 size-5 shrink-0 accent-forest" type="checkbox" checked={done.includes(step)} onChange={e => setDone(e.target.checked ? [...done, step] : done.filter(item => item !== step))}/><span>{step}</span></label></li>)}</ul></div>)}</div>
+            <button type="button" className={`${secondary} mt-3`} onClick={() => { setCrop(manualCrop); setSource('report'); setMode('organic'); requestAnimationFrame(() => document.getElementById('organic-title')?.focus()) }}>See organic nutrient options <Icon name="arrow" size={17}/></button>
           </div>}
         </div>
         <div hidden={mode === 'manual'}>
@@ -150,9 +199,9 @@ function SoilCheck({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => voi
         <button type="button" className={`${secondary} mt-3`} onClick={() => { setSource('sample'); setMode('organic'); requestAnimationFrame(() => document.getElementById('organic-title')?.focus()) }}>View organic nutrient recommendations <Icon name="arrow" size={17}/></button>
         </>}
         {mode === 'organic' && <div className="mt-4 rounded-lg bg-lichen p-4">
-          <label className="grid max-w-xs gap-1.5 font-semibold">Crop type<select className={inputClass} value={crop} onChange={e => setCrop(e.target.value)}><option value="legume">Legume (e.g. chickpea)</option><option value="cereal">Cereal (e.g. maize)</option></select></label>
+          <label className="grid max-w-xs gap-1.5 font-semibold">Crop type<select className={inputClass} value={crop} onChange={e => setCrop(e.target.value)}><option value="legume">Legume (e.g. chickpea)</option><option value="cereal">Cereal (e.g. maize)</option><option value="other">Other or not sure</option></select></label>
           <div aria-live="polite" className="mt-4">
-            {lowNutrients.length ? <ul className="grid gap-3">{lowNutrients.map(name => <li key={name} className="rounded-lg border border-line bg-white p-3"><strong>{name} · Low</strong><p className="mt-1 leading-relaxed">{inputGuidance[name]}</p></li>)}</ul> : <p className="leading-relaxed">{usingReport && plan.untested.length ? 'No low ratings were entered. Test the missing nutrients before choosing an input.' : 'No low nutrient ratings are shown. Don’t add a targeted input based on these ratings alone.'}</p>}
+            {lowNutrients.length ? <ul className="grid gap-3">{lowNutrients.map(name => <li key={name} className="rounded-lg border border-line bg-white p-3"><strong>{name} · Low</strong><p className="mt-1 leading-relaxed">{inputGuidance(crop)[name]}</p></li>)}</ul> : <p className="leading-relaxed">{usingReport && plan.untested.length ? 'No low ratings were entered. Test the missing nutrients before choosing an input.' : 'No low nutrient ratings are shown. Don’t add a targeted input based on these ratings alone.'}</p>}
           </div>
           <p className="mt-4 text-sm leading-relaxed text-muted-earth">These are options to discuss, not dosing instructions. Confirm the nutrient need and application rate with a local adviser using a verified soil test and product analysis.</p>
         </div>}
